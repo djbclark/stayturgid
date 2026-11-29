@@ -31,7 +31,6 @@ VERSIONS = [
     ("result=1 data=vShizukuTendCF 13.7.0.r3001)", 3001),
     # Upstream Shizuku and other builds: an .rNNNN, but not ShizukuTendCF.
     ("    versionName=13.5.4.r1049.0e53409\n", None),
-    ("    versionName=Shizuku+ 13.6.0.r3000\n", None),
     ("", None),
     (None, None),
     ("Unable to find package: moe.shizuku.privileged.api\n", None),
@@ -42,6 +41,12 @@ VERSIONS = [
 def test_revision_parse_both_sides_agree(text, want):
     assert repair.shizuku_tendcf_revision(text) == want
     assert fhm.shizuku_tendcf_revision(text) == want
+
+
+@pytest.mark.parametrize("text", ["versionName=Shizuku+ 13.7.0.r3480", "running (binder=true, vShizuku+ 13.7.0.r3480)"])
+def test_fire_reports_the_plus_manager_revision(text):
+    assert fhm.shizuku_tendcf_revision(text) == 3480
+    assert repair.shizuku_tendcf_revision(text) is None
 
 
 # --- Termux repair: ensure_wireless_debugging ---
@@ -202,9 +207,10 @@ def fire(monkeypatch, tmp_path):
     return logs
 
 
-def test_fire_current_build_writes_the_toggle(monkeypatch, fire):
+@pytest.mark.parametrize("version", ["ShizukuTendCF 13.7.0.r2892", "Shizuku+ 13.7.0.r3480"])
+def test_fire_current_build_writes_the_toggle(monkeypatch, fire, version):
     del fire
-    shell = _FireShell("    versionName=ShizukuTendCF 13.7.0.r2892\n")
+    shell = _FireShell(f"    versionName={version}\n")
     monkeypatch.setattr(fhm.fph, "_shell", shell)
 
     assert fhm.ensure_wireless_debugging("192.0.2.13:5555", "fireos-device") == "repaired"

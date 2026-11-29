@@ -132,7 +132,7 @@ options:
     default: true
   resign:
     description:
-      - Resign the downloaded APK with a debug keystore before installing.
+      - Resign the APK with a debug keystore before installing.
       - Required for unsigned fork builds (operator/Obtainium, operator/Shizuku, etc.).
     type: bool
     default: false
@@ -143,12 +143,18 @@ options:
     type: path
   signer_sha256:
     description:
-      - Hex SHA-256 of the one signing certificate the downloaded APK must carry, checked with
+      - Hex SHA-256 of the one signing certificate the APK must carry, checked with
         C(apksigner verify --print-certs) before anything is installed or uninstalled. The package
         name in the APK (C(aapt2 dump badging)) must also equal I(package).
       - Pins the signer, not the version, so a C(gh_latest) release can roll while a release written by
         anyone without the key is refused. Fails closed when apksigner or aapt2 is missing.
       - Checked on a fresh install too, where Android has no earlier signer to compare with.
+    type: str
+  required_apk_entry:
+    description:
+      - Exact name of a nonempty file that must be present in the signed APK archive.
+        Use to distinguish artifacts that share the same signing certificate and package.
+      - Requires I(signer_sha256).
     type: str
   keystore:
     description: Debug keystore path. Ignored unless I(resign=true).
@@ -251,6 +257,7 @@ import shutil
 import sys
 import tempfile
 import time
+import zipfile
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible.module_utils.urls import fetch_url
@@ -432,8 +439,8 @@ def fail_install(module, package, reason):
     module.fail_json(msg="adb install failed: %s" % reason)
 
 
-def installed_sha256(run_command, device, package):
-    """SHA-256 of the package's installed base.apk, or None when unreadable."""
+def installed_base_apk(run_command, device, package):
+    """Path of the package's unique installed base.apk, or None when unreadable."""
     rc, out, _err = adb_shell(run_command, device, "pm path %s" % package)
     if rc != 0:
         return None
@@ -443,9 +450,15 @@ def installed_sha256(run_command, device, package):
         if line.strip().startswith("package:")
     ]
     base = [path for path in paths if path.endswith("/base.apk")]
-    if len(base) != 1:
+    return base[0] if len(base) == 1 else None
+
+
+def installed_sha256(run_command, device, package):
+    """SHA-256 of the package's installed base.apk, or None when unreadable."""
+    base = installed_base_apk(run_command, device, package)
+    if not base:
         return None
-    rc, out, _err = adb_shell(run_command, device, "sha256sum %s" % shlex.quote(base[0]))
+    rc, out, _err = adb_shell(run_command, device, "sha256sum %s" % shlex.quote(base))
     if rc != 0:
         return None
     fields = normalize_adb_output(out).split()
@@ -470,9 +483,9 @@ def _remember_gh_release(repo, pattern, tag, digest, tag_prefix=None, skip_prere
     path = _gh_memory_path(repo, pattern, tag_prefix, skip_prereleases)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".part", "w") as handle:
+        with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(path), delete=False) as handle:
             json.dump({"tag": tag, "sha256": digest}, handle)
-        os.rename(path + ".part", path)
+        os.replace(handle.name, path)
     except OSError:
         pass  # a missing memory only removes the outage fallback
 
@@ -553,7 +566,7 @@ def select_gh_release(releases, tag_prefix=None, skip_prereleases=False):
 def gh_newest_release(
     module, repo, pattern, installed=False, pin_to_cache=False, tag_prefix=None, skip_prereleases=False
 ):
-    """(tag, sha256 hex or None) of the pattern asset in repo's newest release.
+    """Return (tag, sha256 hex or None, remember_after_install) for the matching asset.
 
     GitHub lists releases newest first (prereleases included, so a republished
     C(nightly) tag counts, unless skip_prereleases is set). With tag_prefix only releases whose tag
@@ -568,7 +581,7 @@ def gh_newest_release(
     With pin_to_cache GitHub is not asked at all: the remembered release is used or the call fails.
     """
     if pin_to_cache:
-        return _pinned_gh_release(module, repo, pattern, tag_prefix, skip_prereleases)
+        return (*_pinned_gh_release(module, repo, pattern, tag_prefix, skip_prereleases), False)
     gh = module.get_bin_path("gh", required=True)
     # A filter can skip past the newest releases, so look at more of them.
     per_page = 100 if (tag_prefix or skip_prereleases) else 10
@@ -583,7 +596,7 @@ def gh_newest_release(
         recalled = _recall_gh_release(repo, pattern, tag_prefix, skip_prereleases)
         if recalled:
             module.warn("could not list releases of %s (%s); using cached %s" % (repo, reason, recalled[0]))
-            return recalled
+            return (*recalled, False)
         if installed:
             module.warn("could not list releases of %s (%s); leaving the installed build" % (repo, reason))
             module.exit_json(changed=False, reason="GitHub unreachable; installed build left as is")
@@ -609,12 +622,14 @@ def gh_newest_release(
         )
     digest = matches[0].get("digest") or ""
     if not digest:
-        return tag, None
+        return tag, None, False
     wanted = _wanted_sha256(digest)
     if not digest.startswith("sha256:") or not re.match(r"^[0-9a-f]{64}$", wanted):
         module.fail_json(msg="unexpected digest %r on %s %s" % (digest, repo, tag))
+    if module.params["signer_sha256"]:
+        return tag, wanted, True
     _remember_gh_release(repo, pattern, tag, wanted, tag_prefix, skip_prereleases)
-    return tag, wanted
+    return tag, wanted, False
 
 
 def installed_version(run_command, device, package):
@@ -820,7 +835,13 @@ APK_CACHE_DIR = os.path.expanduser("~/.cache/stayturgid/apks")
 
 
 def cached_download(module, fetch):
-    """Return a private copy of the checksum-pinned APK, downloading it at most once.
+    """Return the verified private APK path to callers that only need the file."""
+    apk, _code = _verified_cached_download(module, fetch, tag_code=None)
+    return apk
+
+
+def _verified_cached_download(module, fetch, tag_code):
+    """Return a private APK copy and its verified version code, downloading it at most once.
 
     Every host in a play runs this task at once on the control node, so a 263 MB APK used to be
     downloaded four times in parallel and timed out (2026-10-18). The verified file is kept as
@@ -828,24 +849,26 @@ def cached_download(module, fetch):
     copy because resign_apk rewrites the file in place. Without a checksum there is no safe key.
     """
     expected = module.params["checksum"]
-    if not expected:
-        return fetch()
-    wanted = _wanted_sha256(expected)
-    if not re.match(r"^[0-9a-f]{64}$", wanted):
-        return fetch()
-    if not os.path.isdir(APK_CACHE_DIR):
-        os.makedirs(APK_CACHE_DIR)
+    wanted = _wanted_sha256(expected) if expected else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", wanted):
+        apk = fetch()
+        verify_sha256(module, apk, expected)
+        return apk, verify_signer_and_package(module, apk, tag_code)
+    os.makedirs(APK_CACHE_DIR, exist_ok=True)
     cached = os.path.join(APK_CACHE_DIR, wanted + ".apk")
     with open(cached + ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not (os.path.isfile(cached) and _sha256_of(cached) == wanted):
+        if os.path.isfile(cached) and _sha256_of(cached) == wanted:
+            code = verify_signer_and_package(module, cached, tag_code)
+        else:
             apk = fetch()
             verify_sha256(module, apk, expected)
+            code = verify_signer_and_package(module, apk, tag_code)
             shutil.copyfile(apk, cached + ".part")
             os.rename(cached + ".part", cached)
     copy = os.path.join(tempfile.mkdtemp(dir=module.tmpdir), wanted + ".apk")
     shutil.copyfile(cached, copy)
-    return copy
+    return copy, code
 
 
 def verify_sha256(module, apk_path, expected):
@@ -875,24 +898,63 @@ def verify_signer_and_package(module, apk_path, expected_version_code=None):
             module.fail_json(msg="signer_sha256 needs %s (set apksigner_bin to the SDK build-tools apksigner)" % tool)
     rc, out, err = module.run_command([apksigner, "verify", "--print-certs", apk_path])
     if rc != 0:
-        module.fail_json(msg="apksigner verify failed for the downloaded APK: %s" % (err or out).strip()[:300])
+        module.fail_json(msg="apksigner verify failed for the APK: %s" % (err or out).strip()[:300])
     signers = set(re.findall(r"certificate SHA-256 digest: ([0-9a-fA-F]{64})", out))
     if {s.lower() for s in signers} != {wanted}:
         module.fail_json(
-            msg="the downloaded APK is not signed by the pinned certificate sha256:%s (it carries %s); not installing"
+            msg="the APK is not signed by the pinned certificate sha256:%s (it carries %s); not installing"
             % (wanted, ", ".join(sorted(signers)) or "none")
         )
     rc, out, err = module.run_command([aapt2, "dump", "badging", apk_path])
     found = re.search(r"package: name='([^']+)'(?: versionCode='(\d+)')?", out) if rc == 0 else None
     if not found or found.group(1) != module.params["package"]:
         module.fail_json(
-            msg="the downloaded APK is package %r, not %r; not installing"
+            msg="the APK is package %r, not %r; not installing"
             % (found.group(1) if found else "unreadable", module.params["package"])
         )
     if expected_version_code is not None and found.group(2) != str(expected_version_code):
         module.fail_json(
-            msg="the downloaded APK has versionCode %s but its release tag says %s (an old build under a new tag?); "
+            msg="the APK has versionCode %s but its release tag says %s (an old build under a new tag?); "
             "not installing" % (found.group(2), expected_version_code)
+        )
+    entry = module.params.get("required_apk_entry")
+    if entry:
+        try:
+            with zipfile.ZipFile(apk_path) as archive:
+                member = archive.getinfo(entry)
+                valid_entry = not member.is_dir() and member.file_size > 0
+        except (OSError, zipfile.BadZipFile, KeyError):
+            valid_entry = False
+        if not valid_entry:
+            module.fail_json(msg="signed APK of %s lacks required file %r" % (module.params["package"], entry))
+    return int(found.group(2)) if found.group(2) else None
+
+
+def pull_installed_apk(module, device, package):
+    base = installed_base_apk(module.run_command, device, package)
+    if not base:
+        module.fail_json(msg="cannot locate installed base APK of %s for verification" % package)
+    path = os.path.join(tempfile.mkdtemp(dir=module.tmpdir), "installed.apk")
+    rc, out, err = run_command_with_timeout(
+        module.run_command,
+        ["adb", "-s", device, "pull", base, path],
+        timeout=module.params["install_timeout"],
+        get_bin_path_fn=module.get_bin_path,
+    )
+    if rc or not os.path.isfile(path):
+        module.fail_json(msg="cannot read installed APK of %s for verification: %s" % (package, (err or out)[:300]))
+    return path
+
+
+def guard_pinned_uninstall(module, device, package, candidate_code):
+    """A clean install bypasses Android's signature and downgrade checks; perform them before removal."""
+    if not module.params["signer_sha256"]:
+        return
+    installed_code = verify_signer_and_package(module, pull_installed_apk(module, device, package))
+    if installed_code is None or candidate_code is None or installed_code > candidate_code:
+        module.fail_json(
+            msg="refusing to uninstall %s: installed versionCode %s, candidate versionCode %s"
+            % (package, installed_code, candidate_code)
         )
 
 
@@ -984,6 +1046,7 @@ def main():
             resign=dict(type="bool", default=False),
             apksigner_bin=dict(type="path"),
             signer_sha256=dict(type="str"),
+            required_apk_entry=dict(type="str"),
             keystore=dict(type="path"),
             keystore_pass=dict(type="str", default="android", no_log=True),
             key_alias=dict(type="str", default="androiddebugkey"),
@@ -1000,6 +1063,7 @@ def main():
             ["gh_latest", "version_name"],
             ["gh_tag_prefix", "gh_tag"],
         ],
+        required_by={"required_apk_entry": ["signer_sha256"]},
         required_if=[["gh_latest", True, ["gh_repo"]]],
         supports_check_mode=True,
     )
@@ -1023,8 +1087,11 @@ def main():
 
     present = package_installed(module.run_command, device, package)
     latest_tag = None
+    installed_matches = False
+    remember_after_install = False
+    tag_code = None
     if module.params["gh_latest"]:
-        latest_tag, digest = gh_newest_release(
+        latest_tag, digest, remember_after_install = gh_newest_release(
             module,
             module.params["gh_repo"],
             module.params["gh_pattern"],
@@ -1035,10 +1102,17 @@ def main():
         )
         module.params["gh_tag"] = latest_tag
         module.params["checksum"] = digest
+        if module.params["gh_tag_prefix"]:
+            tag_code = _tag_version(str(latest_tag), module.params["gh_tag_prefix"])
     if present and not module.params["force"]:
         if latest_tag:
             # Without a published digest the comparison waits for the download.
-            if digest and installed_sha256(module.run_command, device, package) == digest:
+            installed_matches = bool(digest) and installed_sha256(module.run_command, device, package) == digest
+            if installed_matches and (not module.params["signer_sha256"] or module.check_mode):
+                if module.params["signer_sha256"]:
+                    installed_apk = pull_installed_apk(module, device, package)
+                    verify_sha256(module, installed_apk, digest)
+                    verify_signer_and_package(module, installed_apk, tag_code)
                 module.exit_json(changed=False, reason="newest release %s already installed" % latest_tag)
         elif module.params["version_name"]:
             current = installed_version(module.run_command, device, package)
@@ -1054,10 +1128,19 @@ def main():
         apk = module.params["apk_path"]
         if not os.path.isfile(apk):
             module.fail_json(msg="apk_path not found: %s" % apk)
+        verify_sha256(module, apk, module.params["checksum"])
+        candidate_code = verify_signer_and_package(module, apk, tag_code)
+    elif installed_matches:
+        # Seed a cold cache from the matching device APK. cached_download validates either source's digest.
+        apk, candidate_code = _verified_cached_download(
+            module, lambda: pull_installed_apk(module, device, package), tag_code
+        )
     elif module.params["url"]:
-        apk = cached_download(module, lambda: download_url(module, module.params["url"]))
+        apk, candidate_code = _verified_cached_download(
+            module, lambda: download_url(module, module.params["url"]), tag_code
+        )
     else:
-        apk = cached_download(
+        apk, candidate_code = _verified_cached_download(
             module,
             lambda: download_gh_release(
                 module,
@@ -1065,15 +1148,23 @@ def main():
                 module.params["gh_pattern"],
                 module.params["gh_tag"],
             ),
+            tag_code,
         )
 
-    verify_sha256(module, apk, module.params["checksum"])
-    # A release tag that is the prefix plus a plain number (agent-r101) names the build's versionCode.
-    tag_code = None
-    prefix = module.params["gh_tag_prefix"]
-    if latest_tag and prefix:
-        tag_code = _tag_version(str(latest_tag), prefix)  # the tag is prefix + integer, or it was not selected
-    verify_signer_and_package(module, apk, tag_code)
+    def finish_verified_install(changed, reason):
+        if remember_after_install:
+            _remember_gh_release(
+                module.params["gh_repo"],
+                module.params["gh_pattern"],
+                latest_tag,
+                digest,
+                module.params["gh_tag_prefix"],
+                module.params["gh_skip_prereleases"],
+            )
+        module.exit_json(changed=changed, reason=reason)
+
+    if installed_matches:
+        finish_verified_install(False, "newest release %s already installed" % latest_tag)
 
     if latest_tag and not digest:
         module.warn(
@@ -1106,7 +1197,7 @@ def main():
 
     if module.params["detached_install"]:
         reason = install_detached(module, device, package, apk, user, install_timeout)
-        module.exit_json(changed=True, reason=reason)
+        finish_verified_install(True, reason)
 
     # Clean reinstall: uninstall before install so the installer re-extracts
     # native libs. Fire OS 8 does not re-extract libs on an in-place upgrade
@@ -1116,6 +1207,7 @@ def main():
     # idempotency check above has already returned), so steady-state deploys
     # with an unchanged version never uninstall.
     if module.params["clean"] and present:
+        guard_pinned_uninstall(module, device, package, candidate_code)
         sys.stderr.write("🚨📱🚨 USING — %s — clean uninstall before reinstall — ~3 min\n" % device)
         clean_uninstall_rc, clean_uninstall_out, clean_uninstall_err = run_command_with_timeout(
             module.run_command,
@@ -1156,6 +1248,7 @@ def main():
             and (rc != 0 or not ok)
             and incompatible_install_failure(reason)
         ):
+            guard_pinned_uninstall(module, device, package, candidate_code)
             module.warn("clean fallback: uninstalling %s (application data will be lost) after %s" % (package, reason))
             sys.stderr.write("🚨📱🚨 USING — %s — clean fallback uninstall+reinstall — ~3 min\n" % device)
             uninstall_rc, uninstall_out, uninstall_err = run_command_with_timeout(
@@ -1199,21 +1292,24 @@ def main():
             apk,
         ]
         sys.stderr.write("🚨📱🚨 USING — %s — work profile install %s — ~3 min\n" % (device, package))
-        rc2, _out2, _err2 = run_command_with_timeout(
+        rc2, out2, err2 = run_command_with_timeout(
             module.run_command, wp_cmd, timeout=install_timeout, get_bin_path_fn=module.get_bin_path
         )
         sys.stderr.write("🟢📱🟢 FREE — %s — work profile install complete\n" % device)
-        if rc2 == 0:
+        profile_ok, profile_reason = parse_install_result(out2 + "\n" + err2)
+        if rc2 == 0 and profile_ok:
             reason += " (also installed for user %s)" % module.params["work_profile_user"]
         elif rc2 == 124:
+            remember_after_install = False
             module.warn(
                 "work profile install timed out after %ss (device may be showing an install confirmation "
                 "dialog) — app may not be available in work profile" % install_timeout
             )
         else:
-            module.warn("work profile install failed (rc=%d) — app may not be available in work profile" % rc2)
+            remember_after_install = False
+            module.warn("work profile install failed (rc=%d): %s" % (rc2, profile_reason))
 
-    module.exit_json(changed=True, reason=reason)
+    finish_verified_install(True, reason)
 
 
 if __name__ == "__main__":
