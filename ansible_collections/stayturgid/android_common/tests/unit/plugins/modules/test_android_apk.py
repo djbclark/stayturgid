@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import zipfile
 from hashlib import sha256
 from pathlib import Path
 
@@ -1337,6 +1338,8 @@ def _run_signed(
     pull_ok=True,
     incompatible=False,
     check=False,
+    payload=b"PK",
+    target_package="org.stayturgid.agent",
     **options,
 ):
     monkeypatch.setattr(mod, "APK_CACHE_DIR", str(tmp_path / "cache"))
@@ -1345,8 +1348,10 @@ def _run_signed(
     if tools:
         for name in ("apksigner", "aapt2"):
             (sdk / name).write_text("#!/bin/sh\n")
-    digest = sha256(b"PK").hexdigest()
-    monkeypatch.setattr(mod, "download_gh_release", lambda *a: _write(tmp_path / "dl.apk"))
+    digest = sha256(payload).hexdigest()
+    apk = tmp_path / "dl.apk"
+    apk.write_bytes(payload)
+    monkeypatch.setattr(mod, "download_gh_release", lambda *a: str(apk))
     seen = []
 
     def command_fn(cmd):
@@ -1361,7 +1366,7 @@ def _run_signed(
         if " pull " in joined:
             if not pull_ok:
                 return (1, "", "read error")
-            Path(cmd[-1]).write_bytes(b"PK")
+            Path(cmd[-1]).write_bytes(payload)
             return (0, "", "")
         if "apksigner verify" in joined:
             report_certs = [installed_cert] if cmd[-1].endswith("/installed.apk") else certs
@@ -1374,7 +1379,7 @@ def _run_signed(
             report_code = installed_code if cmd[-1].endswith("/installed.apk") else code
             return (0, "package: name='%s' versionCode='%s'\n" % (package, report_code), "")
         if "pm list packages" in joined:
-            return (0, "package:org.stayturgid.agent\n" if present else "", "")
+            return (0, f"package:{target_package}\n" if present else "", "")
         if " install " in joined and incompatible:
             return (1, "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]", "")
         if " install " in joined or " uninstall " in joined:
@@ -1383,7 +1388,7 @@ def _run_signed(
 
     args = dict(
         device="dev",
-        package="org.stayturgid.agent",
+        package=target_package,
         gh_repo="djbclark/stayturgid",
         gh_latest=True,
         gh_tag_prefix="agent-r",
@@ -1396,11 +1401,6 @@ def _run_signed(
     if check:
         args["_ansible_check_mode"] = True
     return run_module(mocker, args, command_fn=command_fn), seen
-
-
-def _write(path):
-    path.write_bytes(b"PK")
-    return str(path)
 
 
 def test_signer_sha256_installs_an_apk_signed_by_the_pinned_certificate(mocker, tmp_path, monkeypatch):
@@ -1485,16 +1485,77 @@ def test_pinned_clean_verifies_both_apks_before_removal(mocker, tmp_path, monkey
     assert any(" install " in c for c in seen[remove + 1 :])
 
 
-def test_rejected_signed_release_cannot_replace_fleet_cache_record(mocker, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "certs,options,reason",
+    [
+        (["a" * 64], {"installed_cert": "a" * 64, "clean": True, "same_digest": True}, "not signed"),
+        ([SIGNER], {"installed_code": "102", "clean": True}, "refusing to uninstall"),
+        ([SIGNER], {"incompatible": True, "clean_on_incompatible": False}, "adb install failed"),
+    ],
+)
+def test_rejected_signed_release_cannot_replace_fleet_cache_record(
+    mocker, tmp_path, monkeypatch, certs, options, reason
+):
     monkeypatch.setattr(mod, "APK_CACHE_DIR", str(tmp_path / "cache"))
     args = ("djbclark/stayturgid", "app-release.apk")
     previous = sha256(b"old build").hexdigest()
     mod._remember_gh_release(*args, "agent-r100", previous, "agent-r")
     (tmp_path / "cache" / (previous + ".apk")).write_bytes(b"old build")
-    out, seen = _run_signed(mocker, tmp_path, monkeypatch, ["a" * 64], present=True, clean=True, same_digest=True)
-    assert out["failed"] and "not signed by the pinned certificate" in out["msg"]
-    assert not any(" install " in c or " uninstall " in c for c in seen)
+    out, seen = _run_signed(mocker, tmp_path, monkeypatch, certs, present=True, **options)
+    assert out["failed"] and reason in out["msg"]
+    assert not any(" uninstall " in c for c in seen)
     assert mod._recall_gh_release(*args, "agent-r") == ("agent-r100", previous)
+
+
+@pytest.mark.parametrize("source", ["download", "cached", "installed"])
+def test_compat_apk_with_the_manager_signer_package_and_code_is_refused(mocker, tmp_path, monkeypatch, source):
+    # The embedded r3480 compatibility APK shares all three identities and lacks the outer assets/compat.apk.
+    with zipfile.ZipFile(tmp_path / "embedded.apk", "w") as archive:
+        archive.writestr("AndroidManifest.xml", b"manifest")
+    payload = (tmp_path / "embedded.apk").read_bytes()
+    cache = tmp_path / "cache"
+    cached = cache / (sha256(payload).hexdigest() + ".apk")
+    if source == "cached":
+        cache.mkdir()
+        cached.write_bytes(payload)
+    manager = "moe.shizuku.privileged.api"
+    signer = "18a40a45fb5919eec915049231ea5bbc6bf1ec5d7d7cd1b70409a000091ce431"
+    out, seen = _run_signed(
+        mocker,
+        tmp_path,
+        monkeypatch,
+        [signer],
+        package=manager,
+        target_package=manager,
+        code="3480",
+        installed_cert=signer,
+        installed_code="3480",
+        signer_sha256=signer,
+        gh_tag_prefix=None,
+        present=True,
+        clean=True,
+        same_digest=source == "installed",
+        payload=payload,
+        required_apk_entry="assets/compat.apk",
+    )
+    assert out["failed"] and "lacks required file 'assets/compat.apk'" in out["msg"]
+    assert not any(" install " in c or " uninstall " in c for c in seen)
+    assert cached.exists() == (source == "cached")
+    assert mod._read_gh_memory("djbclark/stayturgid", "app-release.apk") is None
+
+
+def test_manager_with_its_embedded_compat_apk_is_accepted(mocker, tmp_path, monkeypatch):
+    with zipfile.ZipFile(tmp_path / "outer.apk", "w") as archive:
+        archive.writestr("assets/compat.apk", b"embedded compatibility app")
+    payload = (tmp_path / "outer.apk").read_bytes()
+    out, _ = _run_signed(
+        mocker, tmp_path, monkeypatch, [SIGNER], payload=payload, required_apk_entry="assets/compat.apk"
+    )
+    assert not out["failed"] and out["changed"], out
+    assert mod._recall_gh_release("djbclark/stayturgid", "app-release.apk", "agent-r") == (
+        "agent-r101",
+        sha256(payload).hexdigest(),
+    )
 
 
 def test_cached_signed_build_rechecks_signer_even_when_digest_matches(mocker, tmp_path, monkeypatch):

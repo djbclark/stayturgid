@@ -140,6 +140,8 @@ stayturgid_bootstrap_apks:
     gh_skip_prereleases: true
     gh_pattern: "ShizukuPlus-Drop-In-*.apk"
     signer_sha256: "18a40a45fb5919eec915049231ea5bbc6bf1ec5d7d7cd1b70409a000091ce431"
+    # Only the manager contains the embedded same-package, same-signer compatibility APK.
+    required_apk_entry: assets/compat.apk
     resign: false
     monkey: true
     battery_unrestricted: true

@@ -55,7 +55,9 @@ different package before installing or uninstalling anything, on a fresh install
 by uninstalling the app (set it on the entry to opt back in). The agent entry pins the fleet's release
 certificate (`35bbc3d1...`). The Shizuku+ manager pins its separate release certificate,
 `18a40a45fb5919eec915049231ea5bbc6bf1ec5d7d7cd1b70409a000091ce431`. Both fresh and cached
-manager APKs must pass verification. Before a signer-pinned clean reinstall, the module also verifies
+manager APKs must pass verification. The Drop-In manager must also contain the nonempty
+`assets/compat.apk` file. Its embedded compatibility APK has the same signer, package, and version
+code but lacks this entry. Before a signer-pinned clean reinstall, the module also verifies
 the installed base APK and compares both version codes. Fire OS 8 uses this path to refresh extracted
 native libraries. An allowed clean reinstall clears manager data and requires restoring grants.
 
@@ -73,7 +75,9 @@ GitHub, e.g. `just deploy ... -e stayturgid_bootstrap_apks_pin_to_fleet=true`. I
 back to the newest release, when nothing was remembered or the cached APK is missing or differs.
 
 Cache records are keyed by feed, asset pattern and filters. Seed the Plus feed on a connected canary
-before using pin-to-fleet. Its first run cannot reuse the TendCF feed's resolution.
+before using pin-to-fleet. A signer-pinned feed records a release after a successful installation or
+after confirming that the device already has the verified bytes. Failed installs preserve the previous
+release record. The first Plus run cannot reuse the TendCF feed's resolution.
 
 ### Manager rollback
 

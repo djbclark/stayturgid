@@ -61,6 +61,7 @@ def test_rolling_entries_never_uninstall_to_take_a_release_signed_by_someone_els
         in install
     )
     assert 'signer_sha256: "{{ _apk.signer_sha256 | default(omit) }}"' in install
+    assert 'required_apk_entry: "{{ _apk.required_apk_entry | default(omit) }}"' in install
     assert not [a["id"] for a in _catalog() if a.get("gh_latest") and a.get("clean_on_incompatible")]
 
 
@@ -108,6 +109,8 @@ def test_manager_uses_the_drop_in_signer_and_vendor_reinstall_policy():
     manager = next(apk for apk in _catalog() if apk["id"] == "moe.shizuku.privileged.api")
     assert manager["signer_sha256"] == "18a40a45fb5919eec915049231ea5bbc6bf1ec5d7d7cd1b70409a000091ce431"
     assert manager["gh_pattern"] == "ShizukuPlus-Drop-In-*.apk"
+    assert manager["required_apk_entry"] == "assets/compat.apk"
+    assert [apk["id"] for apk in _catalog() if apk.get("required_apk_entry")] == [manager["id"]]
     assert manager["resign"] is False
     assert manager["clean"] == "{{ stayturgid_shizuku_clean_reinstall | default(false) }}"
 
