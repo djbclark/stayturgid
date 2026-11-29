@@ -834,7 +834,13 @@ def _sha256_of(path):
 APK_CACHE_DIR = os.path.expanduser("~/.cache/stayturgid/apks")
 
 
-def cached_download(module, fetch, tag_code):
+def cached_download(module, fetch):
+    """Return the verified private APK path to callers that only need the file."""
+    apk, _code = _verified_cached_download(module, fetch, tag_code=None)
+    return apk
+
+
+def _verified_cached_download(module, fetch, tag_code):
     """Return a private APK copy and its verified version code, downloading it at most once.
 
     Every host in a play runs this task at once on the control node, so a 263 MB APK used to be
@@ -1126,11 +1132,15 @@ def main():
         candidate_code = verify_signer_and_package(module, apk, tag_code)
     elif installed_matches:
         # Seed a cold cache from the matching device APK. cached_download validates either source's digest.
-        apk, candidate_code = cached_download(module, lambda: pull_installed_apk(module, device, package), tag_code)
+        apk, candidate_code = _verified_cached_download(
+            module, lambda: pull_installed_apk(module, device, package), tag_code
+        )
     elif module.params["url"]:
-        apk, candidate_code = cached_download(module, lambda: download_url(module, module.params["url"]), tag_code)
+        apk, candidate_code = _verified_cached_download(
+            module, lambda: download_url(module, module.params["url"]), tag_code
+        )
     else:
-        apk, candidate_code = cached_download(
+        apk, candidate_code = _verified_cached_download(
             module,
             lambda: download_gh_release(
                 module,
