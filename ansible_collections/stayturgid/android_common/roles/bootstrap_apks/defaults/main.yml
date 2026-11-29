@@ -132,20 +132,14 @@ stayturgid_bootstrap_apks:
     # (sha256 4774472f..., 1.03.01-29d4460-25.10.26) stays in ~/.cache/stayturgid/apks;
     # to install exactly that build instead, pin gh_tag/version_name/checksum to it.
     gh_pattern: termux-x11-universal-release.apk
-  # ShizukuTendCF Drop-In flavor: package id stays moe.shizuku.privileged.api
-  # (a true drop-in for stock Shizuku), manager namespace is af.shizuku.manager.
-  # resign is FALSE here, unlike every other fork entry: the release is signed
-  # with the project's own release key (SHA-256 18a40a45…1ce431), which is the
-  # key the fleet's installed r2772 already carries, so this is an in-place
-  # upgrade that preserves Shizuku's per-app authorizations. Resigning with the
-  # Mac debug key would force a signature-mismatch clean reinstall and lose
-  # every grant. Rolling since 2026-11-21: each release carries universal, Compat-Hub and
-# Drop-In assets; only Drop-In keeps the package id, so the pattern names it.
+  # The stable Shizuku+ Drop-In shares the package and release certificate of
+  # the fleet's ShizukuTendCF manager. Keep its release signature for upgrades.
   - id: moe.shizuku.privileged.api
-    gh_repo: frdminc/ShizukuTendCF
+    gh_repo: frdminc/ShizukuPlus
     gh_latest: true
     gh_skip_prereleases: true
-    gh_pattern: "ShizukuTendCF-Drop-In-*.apk"
+    gh_pattern: "ShizukuPlus-Drop-In-*.apk"
+    signer_sha256: "18a40a45fb5919eec915049231ea5bbc6bf1ec5d7d7cd1b70409a000091ce431"
     resign: false
     monkey: true
     battery_unrestricted: true

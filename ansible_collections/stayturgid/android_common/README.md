@@ -31,7 +31,7 @@ as a dependency of `stayturgid.termux` or `stayturgid.play`.
 
 Since 2026-11-21 the fleet follows the newest release instead of pinning one (operator decision: no
 pins, breakage accepted). The agent (`org.stayturgid.agent`), Termux and its add-ons (`com.termux`,
-`.boot`, `.api`, `.tasker`, `.x11`) and the ShizukuTendCF fork (`moe.shizuku.privileged.api`) use
+`.boot`, `.api`, `.tasker`, `.x11`) and the Shizuku+ Drop-In manager (`moe.shizuku.privileged.api`) use
 `gh_latest`; only `com.tailscale.ipn` stays pinned, because replacing it cuts the adb transport. The
 installed app is compared by the SHA-256 of its `base.apk` against the asset digest GitHub publishes
 (termux-app and termux-boot publish none, so they install unverified with a warning).
@@ -53,7 +53,17 @@ build-tools directory of `apksigner_bin`, fails closed if missing) and refuses a
 different package before installing or uninstalling anything, on a fresh install too. The role passes
 `clean_on_incompatible: false` for every `gh_latest` entry, so a signature mismatch is never answered
 by uninstalling the app (set it on the entry to opt back in). The agent entry pins the fleet's release
-certificate (`35bbc3d1...`).
+certificate (`35bbc3d1...`). The Shizuku+ manager pins its separate release certificate,
+`18a40a45fb5919eec915049231ea5bbc6bf1ec5d7d7cd1b70409a000091ce431`. Both fresh and cached
+manager APKs must pass verification. Before a signer-pinned clean reinstall, the module also verifies
+the installed base APK and compares both version codes. Fire OS 8 uses this path to refresh extracted
+native libraries. An allowed clean reinstall clears manager data and requires restoring grants.
+
+The stable manager feed is `frdminc/ShizukuPlus`, asset `ShizukuPlus-Drop-In-*.apk`.
+The first cutover release was [13.7.0.r3480](https://github.com/frdminc/ShizukuPlus/releases/tag/13.7.0.r3480),
+APK SHA-256 `f6d81c6032841257cd5b94d224dba0bd75f69aa1fa9e57c84eac5a6aa99aec33`.
+Fire OS diagnostics recognize both `ShizukuTendCF 13.7.0.r2895` and `Shizuku+ 13.7.0.r3480`.
+The wireless-debugging recovery path checks the current toggle directly and does not consult this version parser.
 
 ## Pin to what the fleet has
 
@@ -61,6 +71,23 @@ certificate (`35bbc3d1...`).
 installs the `gh_latest` release the fleet already runs from `~/.cache/stayturgid/apks` without asking
 GitHub, e.g. `just deploy ... -e stayturgid_bootstrap_apks_pin_to_fleet=true`. It fails, and never falls
 back to the newest release, when nothing was remembered or the cached APK is missing or differs.
+
+Cache records are keyed by feed, asset pattern and filters. Seed the Plus feed on a connected canary
+before using pin-to-fleet. Its first run cannot reuse the TendCF feed's resolution.
+
+### Manager rollback
+
+1. Set `stayturgid_bootstrap_apks_hold: [moe.shizuku.privileged.api]` on affected hosts to pause
+   manager reconciliation. Reverting the feed only changes what subsequent runs select.
+2. Prefer a corrected, same-signer release with a higher version code. An older manager cannot
+   replace r3480 with a normal in-place install. For pre-cutover hosts the previous artifact is
+   [TendCF 13.7.0.r2895](https://github.com/frdminc/ShizukuTendCF/releases/tag/13.7.0.r2895),
+   `ShizukuTendCF-Drop-In-13.7.0.r2895.apk`, SHA-256
+   `b945ac3fbe0421a4f873b3a329fe7495a8350978fe1dd522a8176c006b499824`.
+3. If a device already on Plus must return to r2895, schedule an attended clean reinstall with
+   independent ADB access. Verify the rollback APK digest, package and manager signer first.
+   Inventory profile settings and per-user grants before removal. Reinstall, restore the intended
+   profile and grants, and verify server startup and client access per user before resuming reconciliation.
 
 ## `devices.conf`
 

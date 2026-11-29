@@ -129,14 +129,13 @@ def adb_targets(name: str, ts_ip: str, lan_ip: str) -> list[str]:
     return out
 
 
-# versionName is "ShizukuTendCF <upstream>.r<commit count>". Upstream Shizuku
-# also has an ".rNNNN", so the ShizukuTendCF prefix is required.
-_SHIZUKU_TENDCF_VERSION_RE = re.compile(r"ShizukuTendCF\s+\d+(?:\.\d+)*\.r(\d+)\b")
+# Manager labels in dumpsys and headless-start reports. A label conveys no signer or grant information.
+_MANAGED_SHIZUKU_VERSION_RE = re.compile(r"(?:ShizukuTendCF|Shizuku\+)\s+\d+(?:\.\d+)*\.r(\d+)\b")
 
 
 def shizuku_tendcf_revision(text: str | None) -> int | None:
-    """The rNNNN of a ShizukuTendCF versionName in *text*, or None."""
-    match = _SHIZUKU_TENDCF_VERSION_RE.search(text or "")
+    """Read the revision of either managed manager label in a diagnostic report."""
+    match = _MANAGED_SHIZUKU_VERSION_RE.search(text or "")
     return int(match.group(1)) if match else None
 
 

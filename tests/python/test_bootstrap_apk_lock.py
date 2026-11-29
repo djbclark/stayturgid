@@ -32,7 +32,7 @@ ROLLING = {
     "com.termux.api": "termux/termux-api",
     "com.termux.tasker": "termux/termux-tasker",
     "com.termux.x11": "termux/termux-x11",
-    "moe.shizuku.privileged.api": "frdminc/ShizukuTendCF",
+    "moe.shizuku.privileged.api": "frdminc/ShizukuPlus",
 }
 
 
@@ -74,7 +74,7 @@ def test_rolling_stable_upstreams_skip_prereleases():
 
 
 def test_rolling_patterns_name_one_asset_of_the_real_release_assets():
-    # Asset names read from the upstream releases on 2026-11-21 (each stable release has exactly one match).
+    # Published assets on the selected stable releases, including Shizuku+ 13.7.0.r3480.
     import fnmatch
 
     assets = {
@@ -90,9 +90,7 @@ def test_rolling_patterns_name_one_asset_of_the_real_release_assets():
         "com.termux.tasker": ["checksums-sha256.txt", "termux-tasker-app_v0.9.0+github.debug.apk"],
         "moe.shizuku.privileged.api": [
             "SHA256SUMS",
-            "ShizukuTendCF-13.7.0.r2895-universal.apk",
-            "ShizukuTendCF-Compat-Hub-13.7.0.r2895.apk",
-            "ShizukuTendCF-Drop-In-13.7.0.r2895.apk",
+            "ShizukuPlus-Drop-In-13.7.0.r3480.apk",
         ],
         "org.stayturgid.agent": ["app-release.apk"],
     }
@@ -104,6 +102,14 @@ def test_rolling_patterns_name_one_asset_of_the_real_release_assets():
     assert not fnmatch.fnmatch(
         "termux-app_v0.119.0-beta.3+apt-android-7-github-debug_arm64-v8a.apk", by_id["com.termux"]["gh_pattern"]
     )
+
+
+def test_manager_uses_the_drop_in_signer_and_vendor_reinstall_policy():
+    manager = next(apk for apk in _catalog() if apk["id"] == "moe.shizuku.privileged.api")
+    assert manager["signer_sha256"] == "18a40a45fb5919eec915049231ea5bbc6bf1ec5d7d7cd1b70409a000091ce431"
+    assert manager["gh_pattern"] == "ShizukuPlus-Drop-In-*.apk"
+    assert manager["resign"] is False
+    assert manager["clean"] == "{{ stayturgid_shizuku_clean_reinstall | default(false) }}"
 
 
 def test_pin_to_fleet_is_one_opt_in_role_var_off_by_default():
