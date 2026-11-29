@@ -541,7 +541,7 @@ def test_repo_env_includes_ansible_config(monkeypatch, tmp_path):
     env = df.repo_env()
     assert env["ANSIBLE_CONFIG"] == str(site / "ansible.cfg")
     assert env["STAYTURGID_ROOT"] == str(df.REPO_ROOT)
-    assert env["STAYTURGID_FETCH_SSH_HOST"] == "vps-primary"
+    assert env["STAYTURGID_FETCH_SSH_HOST"] == "vps"
     assert env["STAYTURGID_REPO_ROOT"] == str(df.REPO_ROOT)
     monkeypatch.setenv("STAYTURGID_FETCH_SSH_HOST", "")
     assert df.repo_env()["STAYTURGID_FETCH_SSH_HOST"] == ""

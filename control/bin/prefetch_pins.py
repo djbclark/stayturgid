@@ -358,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             reconfigure(line_buffering=True)
     repo = args.repo_root.expanduser().resolve()
     # Empty on purpose disables the host, same as deploy_fleet.repo_env.
-    os.environ.setdefault("STAYTURGID_FETCH_SSH_HOST", "vps-primary")
+    os.environ.setdefault("STAYTURGID_FETCH_SSH_HOST", "vps")
     try:
         window = _window(args.timeout)
     except PrefetchError as exc:
