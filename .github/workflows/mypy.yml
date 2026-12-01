@@ -1,0 +1,40 @@
+name: Mypy
+
+# Type-checks every push to master and every pull request, so mypy errors cannot
+# pile up unnoticed. `just lint` and the pre-commit hook only run where someone
+# runs them. Same paths as both, same [tool.mypy] config in pyproject.toml, and,
+# like the control node's `uv tool install mypy`, no project dependencies: an
+# unresolved third-party import is `Any` (ignore_missing_imports).
+# tests/python/test_ci_mypy_workflow.py keeps the three path lists identical.
+#
+# mypy is deliberately unpinned (latest release), so a new mypy can turn this red
+# without a code change here. Actions are pinned by commit.
+
+on:
+  push:
+    branches: ["master"]
+  pull_request:
+    branches: ["master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mypy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mypy:
+    name: mypy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: mypy
+        run: uvx mypy@latest control/ device/termux/py/ ansible_collections/ tests/ just/tools/

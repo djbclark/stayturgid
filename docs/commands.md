@@ -46,8 +46,12 @@ finding A1). Several hosts: `hosts="<h1> <h2>" just deploy`.
 | `just markdownlint`                      | Markdown lint check                                                                                                                                                                                      |
 | `just prettier`                          | Markdown/HTML/CSS/TOML/INI format check (prettier)                                                                                                                                                       |
 | `just typos`                             | Source-code spelling check                                                                                                                                                                               |
-| `just lint`                              | All linters (shellcheck, ansible-lint, yamllint, ruff, typos, biome, shfmt, markdownlint, prettier, dotenv-linter, …)                                                                                    |
+| `just lint`                              | All linters (shellcheck, ansible-lint, yamllint, ruff, mypy, typos, biome, shfmt, markdownlint, prettier, dotenv-linter, …)                                                                              |
 | `just lint-offline`                      | Same as lint but skip dashboard-dependent checks (lychee, vnu, pa11y, puppeteer)                                                                                                                         |
 | `just check`                             | Syntax/import checks + TS/JS mapping (`check-ts`) + ruff + typos + biome + shfmt + justfile fmt + markdownlint + prettier + html-validate + stylelint                                                    |
 | `just build-ts`                          | Compile `just/tools`/`docs/research` `.ts` → `.js` (tsc + Biome format + `// @generated` header)                                                                                                         |
 | `just validate-identity`                 | Hard-fail if production identity leaks outside the active inventory                                                                                                                                      |
+
+CI also runs mypy on every push to `master` and every pull request
+(`.github/workflows/mypy.yml`): latest mypy, no project dependencies, the same
+paths as `just lint` and the pre-commit hook.
