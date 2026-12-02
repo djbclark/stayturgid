@@ -104,7 +104,7 @@ def test_otelcol_installs_from_archive_only_on_version_mismatch():
     unpack = _by_name(block["block"], "Unpack the cached otelcol-contrib archive on the device")
     assert unpack["ansible.builtin.unarchive"]["src"] == "{{ _otelcol_cached_archive }}"
     assert unpack["vars"]["ansible_ssh_transfer_method"] == "piped"
-    assert 0 < unpack["timeout"] <= 300
+    assert unpack["timeout"] == 600
     # The 380 MB unpacked binary is no longer copied over SSH.
     copies = [t for t in _walk(tasks) if "ansible.builtin.copy" in t]
     assert not [t for t in copies if "cached_binary" in str(t["ansible.builtin.copy"].get("src", ""))]

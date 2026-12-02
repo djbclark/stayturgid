@@ -143,8 +143,10 @@
     # SFTP stalled after reading the full archive on p7a (#357). Transfer over
     # an SSH command channel and bound the whole action, including extraction,
     # so the always block can clean up if the action times out.
+    # A successful p7a install took 289 seconds; allow roughly twice that for
+    # slower transfers and extraction.
     - name: Unpack the cached otelcol-contrib archive on the device
-      timeout: 300
+      timeout: 600
       vars:
         ansible_ssh_transfer_method: piped
       ansible.builtin.unarchive:
