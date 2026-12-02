@@ -154,12 +154,12 @@ stayturgid_bootstrap_apks:
   # releases (universal APK, Google Play signer), but replacing it cuts the adb transport.
   - id: com.tailscale.ipn
     gh_repo: tailscale/tailscale-android
-    gh_tag: "1.104.2-tc3430f0d2-gb01fa89d5"
-    gh_pattern: tailscale-android-universal-1.104.2.apk
-    # version_name is what aapt/dumpsys report. 1.104.2 matches the release tag.
+    gh_tag: "1.104.7-tfb3b9b296-g226f029a3"
+    gh_pattern: tailscale-android-universal-1.104.7.apk
+    # version_name is what aapt/dumpsys report. 1.104.7 matches the release tag.
     # Signer is the Google Play cert (SHA-256 5cdb2955...), same lineage as 1.104.1.
-    version_name: "1.104.2-tc3430f0d2-gb01fa89d5"
-    checksum: "sha256:270b3e6e54c99103ed98fa967de7bbf6053e1066250ea35d2b9f450947fd0a78"
+    version_name: "1.104.7-tfb3b9b296-g226f029a3"
+    checksum: "sha256:5a620e118c36a203bdde43ddd93ef4122ce2d8ab2f7ad59ec30b6bbf391e01d9"
     # The adb target is a Tailscale address, so replacing this app cuts the adb
     # connection mid-install (t2e, 2026-10-17: a plain `adb install -r` died with
     # "failed to install" and left the phone off the tailnet). Push the APK and
