@@ -231,13 +231,18 @@ t2e: Island profile owner in user 10).
 
 ## Repo / PR review notes
 
-### CFEngine `processes:` promises do not work on Android
+### CFEngine `processes:` promises need termux-exec on Android
 
-CFEngine cannot parse toybox `ps` output. Every `cf-agent` run on a Termux
-device logs a wall of `Last field of ps output '...' is not CMD/COMMAND`
-errors, builds an **empty** process table, and therefore treats every
-`processes:` promise as "not found". Any `restart_class` hanging off one fires
-on every single run.
+CFEngine invokes `/bin/ps`. Without the termux-exec preload, that path
+resolves to Android's toybox `ps`. CFEngine rejects its output with
+`Last field of ps output '...' is not CMD/COMMAND`, so its process table is
+empty. A `processes:` promise then finds no match and fires its
+`restart_class` even for a running process.
+
+The boot loop and the cf-runagent wrapper now set `LD_PRELOAD` to the
+installed termux-exec library so that `/bin/ps` uses Termux's procps. They
+prefer `libtermux-exec-ld-preload.so` and check `libtermux-exec.so` for
+older installations.
 
 On t2e this had `check_otelcol` stop and restart a healthy collector on every
 boot-loop cycle — 627 spurious restarts against 50 honest "running" reports,
@@ -245,11 +250,11 @@ each paying Go startup plus a three-directory `file_storage` compaction, and
 each dumping the ps error block into `repair-cfengine.log` (4.8 MB by
 2026-10-02).
 
-**How to apply:** express liveness as a class from `returnszero("... pgrep
-...", "useshell")`, never a `processes:` promise — `check_sshd`,
-`check_bootloop_repair` and now `check_otelcol` in
+The existing liveness checks use classes from `returnszero("... pgrep
+...", "useshell")`: `check_sshd`, `check_bootloop_repair` and
+`check_otelcol` in
 [`device/termux/cfengine/policy/stayturgid.cf`](../../device/termux/cfengine/policy/stayturgid.cf)
-all do. Bracket one character of the pattern (`otelcol[-]contrib`) so it
+all use this approach. Bracket one character of the pattern (`otelcol[-]contrib`) so it
 cannot match the shell that carries it, and prefer `-f` over `-x`: `pgrep -x
 otelcol-contrib` does not match on Termux's procps-ng 4.0.7 even though
 `/proc/<pid>/comm` is exactly `otelcol-contrib`.

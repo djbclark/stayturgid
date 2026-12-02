@@ -14,4 +14,12 @@ export LC_ALL="C"
 # shellcheck source=/dev/null
 [ -r "$HOME/.stayturgid/env" ] && . "$HOME/.stayturgid/env"
 
+# CFEngine calls /bin/ps. termux-exec redirects it to Termux's procps.
+for preload in "$PREFIX/lib/libtermux-exec-ld-preload.so" "$PREFIX/lib/libtermux-exec.so"; do
+  if [ -f "$preload" ]; then
+    export LD_PRELOAD="$preload"
+    break
+  fi
+done
+
 exec "$PREFIX/bin/cf-agent" -f "$HOME/.stayturgid/cfengine/stayturgid.cf" "$@"

@@ -95,7 +95,7 @@
       "should_cover": ["fleet_health"]
     },
     "OS-RELEASE": {
-      "description": "/etc/os-release exists for CFEngine platform detection",
+      "description": "$PREFIX/etc/os-release identifies the Termux userland",
       "must_cover": ["termux_repair", "ansible_deploy"],
       "should_cover": []
     },

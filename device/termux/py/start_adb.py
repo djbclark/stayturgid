@@ -764,12 +764,21 @@ def _run_cfagent() -> None:
         return
     if not os.path.isfile(CFENGINE_CF):
         return
+    env = os.environ.copy()
+    # CFEngine calls /bin/ps. termux-exec redirects it to Termux's procps.
+    for name in ("libtermux-exec-ld-preload.so", "libtermux-exec.so"):
+        preload = os.path.join(PREFIX, "lib", name)
+        if os.path.isfile(preload):
+            env["LD_PRELOAD"] = preload
+            break
+
     log_path = os.path.join(STG, "logs", "repair-cfengine.log")
     try:
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
         with open(log_path, "a") as lf:
             subprocess.run(
                 [cf_agent, "-D", "android,linux", "-Kf", CFENGINE_CF],
+                env=env,
                 stdout=lf,
                 stderr=subprocess.STDOUT,
                 timeout=120,

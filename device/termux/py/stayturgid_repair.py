@@ -1235,7 +1235,7 @@ OS_RELEASE_CONTENT = (
 
 
 def ensure_os_release():
-    """Re-create /etc/os-release if missing (needed by CFEngine platform detection)."""
+    """Re-create Termux userland metadata at $PREFIX/etc/os-release if missing."""
     try:
         with open(OS_RELEASE_PATH) as f:
             if f.read().strip():
@@ -1634,7 +1634,7 @@ def main():
     # --- 7. phone→Mac Eternal Terminal SSH config (share-backed self-heal) ---
     et_cfg = ensure_control_et_ssh_config()
 
-    # --- 7b. os-release (CFEngine platform detection needs it) ---
+    # --- 7b. os-release (Termux userland metadata) ---
     os_release = ensure_os_release()
 
     # --- 7c. Daily pkg upgrade (once/24h, 3-5am; retries if phone was off) ---

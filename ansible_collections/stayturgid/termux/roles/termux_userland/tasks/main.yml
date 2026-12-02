@@ -99,7 +99,7 @@
     content: "deb {{ stayturgid_termux_mirror }} stable main\n"
     mode: "0644"
 
-- name: Create os-release for CFEngine platform detection
+- name: Create os-release metadata for the Termux userland
   ansible.builtin.copy:
     dest: "{{ termux_prefix }}/etc/os-release"
     mode: "0644"
