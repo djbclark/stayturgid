@@ -2,7 +2,9 @@
 
 import errno
 import os
+import select
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -421,41 +423,77 @@ def test_main_reports_site_preflight_error_without_footer(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(
-    ("liveness_error", "cleanup_message"),
-    [
-        (ProcessLookupError(errno.ESRCH, "No such process"), "The play process group exited"),
-        (PermissionError(errno.EPERM, "Operation not permitted"), "Cleanup could not be confirmed"),
-    ],
+    ("term_handler", "exit_signal"),
+    [(signal.SIG_DFL, signal.SIGTERM), (signal.SIG_IGN, signal.SIGKILL)],
 )
-def test_run_playbook_timeout_reports_process_group_result(monkeypatch, capsys, liveness_error, cleanup_message):
-    import subprocess as sp
+def test_run_playbook_timeout_reaps_real_process(monkeypatch, capsys, term_handler, exit_signal):
+    script = (
+        "import signal, time; "
+        f"signal.signal(signal.SIGTERM, {int(term_handler)}); "
+        "print('ready', flush=True); time.sleep(60)"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", script], start_new_session=True, stdout=subprocess.PIPE, text=True
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            assert select.select([proc.stdout], [], [], 5)[0]
+            assert proc.stdout.readline() == "ready\n"
+            monkeypatch.setattr(df, "DEPLOY_TIMEOUT_SECONDS", 0.1)
+            _patch_popen(monkeypatch, [], proc=proc)
 
-    class Expired(_Play):
-        def wait(self, timeout=None):
-            raise sp.TimeoutExpired("ansible-playbook", timeout)
+            rc = df.run_playbook(df.SITE_PLAYBOOK, limit=["oneui-device"], check=False, tags=None)
 
-    seen = []
-    _patch_popen(monkeypatch, seen, proc=Expired([]))
+            assert rc == 124
+            assert proc.returncode == -exit_signal
+            err = capsys.readouterr().err
+            assert "did not finish within 0.1s" in err
+            assert "The play process group exited" in err
+            assert "partial download is kept" in err
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+def test_run_playbook_timeout_escalates_past_eperm_and_reports_it_after_reap(monkeypatch, capsys):
     signals = []
+    probe_returncodes = []
+
+    class Expired:
+        pid = 4242
+        returncode: int | None = None
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired("ansible-playbook", timeout)
+
+        def poll(self):
+            if (self.pid, signal.SIGKILL) in signals:
+                self.returncode = -signal.SIGKILL
+            return self.returncode
+
+    proc = Expired()
+    _patch_popen(monkeypatch, [], proc=proc)
+    ticks = iter((0, 6, 10, 13))
+    monkeypatch.setattr(df, "time", SimpleNamespace(monotonic=ticks.__next__))
 
     def killpg(pid, sig):
         signals.append((pid, sig))
         if sig == 0:
-            raise liveness_error
+            probe_returncodes.append(proc.returncode)
+            raise PermissionError(errno.EPERM, "Operation not permitted")
 
     monkeypatch.setattr(df.os, "killpg", killpg)
     rc = df.run_playbook(df.SITE_PLAYBOOK, limit=["oneui-device"], check=False, tags=None)
     assert rc == 124
-    assert signals == [(4242, signal.SIGTERM), (4242, 0)]
+    assert signals == [(4242, signal.SIGTERM), (4242, 0), (4242, signal.SIGKILL), (4242, 0)]
+    assert probe_returncodes == [None, -signal.SIGKILL]
     err = capsys.readouterr().err
     assert f"did not finish within {df.DEPLOY_TIMEOUT_SECONDS}s" in err
     assert "The deploy failed" in err
-    assert cleanup_message in err
-    if isinstance(liveness_error, PermissionError):
-        assert "Permission denied while stopping or checking play process group 4242" in err
-        assert "The play process group exited" not in err
-    else:
-        assert "partial download is kept" in err
+    assert "Cleanup could not be confirmed" in err
+    assert "Permission denied while stopping or checking play process group 4242" in err
+    assert "The play process group exited" not in err
 
 
 def test_run_playbook_passes_configured_timeout(monkeypatch):

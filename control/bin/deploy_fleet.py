@@ -148,17 +148,31 @@ def repo_env() -> dict[str, str]:
     return env
 
 
-def stop_session(pid: int) -> bool:
+def stop_session(proc: subprocess.Popen[bytes]) -> bool:
     """Stop the play's process group and return whether it was observed gone."""
     try:
-        os.killpg(pid, signal.SIGTERM)
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            os.killpg(pid, 0)
-            time.sleep(0.1)
-        os.killpg(pid, signal.SIGKILL)
-        os.killpg(pid, 0)
+        for sig, grace in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
+            try:
+                os.killpg(proc.pid, sig)
+            except PermissionError:
+                # Recheck as children exit, including after a denied signal.
+                pass
+            deadline = time.monotonic() + grace
+            while True:
+                # Darwin can return EPERM for a group containing only zombies.
+                leader_reaped = proc.poll() is not None
+                remaining = deadline - time.monotonic()
+                try:
+                    os.killpg(proc.pid, 0)
+                except PermissionError:
+                    # Allow the leader to be reaped and still escalate after TERM.
+                    if sig == signal.SIGKILL and remaining <= 0 and leader_reaped:
+                        raise
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.1, remaining))
     except ProcessLookupError:
+        proc.poll()
         return True
     return False
 
@@ -307,10 +321,10 @@ def run_playbook(
         return proc.wait(timeout=DEPLOY_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         try:
-            if stop_session(proc.pid):
+            if stop_session(proc):
                 cleanup = "The play process group exited. A partial download is kept and the next deploy continues it."
             else:
-                cleanup = f"Could not confirm exit of play process group {proc.pid} after sending termination signals."
+                cleanup = f"Could not confirm exit of play process group {proc.pid} after attempting termination."
         except PermissionError:
             cleanup = (
                 f"Permission denied while stopping or checking play process group {proc.pid}. "
