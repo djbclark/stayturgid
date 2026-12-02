@@ -148,21 +148,19 @@ def repo_env() -> dict[str, str]:
     return env
 
 
-def stop_session(pid: int) -> None:
-    """Stop a play and every child that stayed in the session it started."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(pid, sig)
-        except ProcessLookupError:
-            return
-        if sig is signal.SIGTERM:
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                try:
-                    os.killpg(pid, 0)
-                except ProcessLookupError:
-                    return
-                time.sleep(0.1)
+def stop_session(pid: int) -> bool:
+    """Stop the play's process group and return whether it was observed gone."""
+    try:
+        os.killpg(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            os.killpg(pid, 0)
+            time.sleep(0.1)
+        os.killpg(pid, signal.SIGKILL)
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
 
 
 def check_mode(cli_check: bool) -> bool:
@@ -308,11 +306,19 @@ def run_playbook(
     try:
         return proc.wait(timeout=DEPLOY_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        stop_session(proc.pid)
+        try:
+            if stop_session(proc.pid):
+                cleanup = "The play process group exited. A partial download is kept and the next deploy continues it."
+            else:
+                cleanup = f"Could not confirm exit of play process group {proc.pid} after sending termination signals."
+        except PermissionError:
+            cleanup = (
+                f"Permission denied while stopping or checking play process group {proc.pid}. "
+                "Cleanup could not be confirmed."
+            )
         print(
             f"ERROR: {playbook.name} did not finish within {DEPLOY_TIMEOUT_SECONDS}s. "
-            "The deploy failed and the play was stopped, including any download still running. "
-            "A partial download is kept and the next deploy continues it. "
+            f"The deploy failed. {cleanup} "
             "Override the window with STAYTURGID_DEPLOY_TIMEOUT_SECONDS.",
             file=sys.stderr,
         )

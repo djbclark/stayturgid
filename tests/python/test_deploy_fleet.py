@@ -1,6 +1,8 @@
 """Unit tests for control/bin/deploy_fleet.py — site.yml argv building and deploy wrapper."""
 
+import errno
 import os
+import signal
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -418,7 +420,14 @@ def test_main_reports_site_preflight_error_without_footer(monkeypatch, capsys):
     assert "Fleet deploy" not in out.out + out.err
 
 
-def test_run_playbook_timeout_stops_the_session_and_says_so(monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("liveness_error", "cleanup_message"),
+    [
+        (ProcessLookupError(errno.ESRCH, "No such process"), "The play process group exited"),
+        (PermissionError(errno.EPERM, "Operation not permitted"), "Cleanup could not be confirmed"),
+    ],
+)
+def test_run_playbook_timeout_reports_process_group_result(monkeypatch, capsys, liveness_error, cleanup_message):
     import subprocess as sp
 
     class Expired(_Play):
@@ -427,15 +436,26 @@ def test_run_playbook_timeout_stops_the_session_and_says_so(monkeypatch, capsys)
 
     seen = []
     _patch_popen(monkeypatch, seen, proc=Expired([]))
-    stopped = []
-    monkeypatch.setattr(df, "stop_session", lambda pid: stopped.append(pid))
+    signals = []
+
+    def killpg(pid, sig):
+        signals.append((pid, sig))
+        if sig == 0:
+            raise liveness_error
+
+    monkeypatch.setattr(df.os, "killpg", killpg)
     rc = df.run_playbook(df.SITE_PLAYBOOK, limit=["oneui-device"], check=False, tags=None)
     assert rc == 124
-    assert stopped == [4242]
+    assert signals == [(4242, signal.SIGTERM), (4242, 0)]
     err = capsys.readouterr().err
     assert f"did not finish within {df.DEPLOY_TIMEOUT_SECONDS}s" in err
-    assert "partial download is kept" in err
     assert "The deploy failed" in err
+    assert cleanup_message in err
+    if isinstance(liveness_error, PermissionError):
+        assert "Permission denied while stopping or checking play process group 4242" in err
+        assert "The play process group exited" not in err
+    else:
+        assert "partial download is kept" in err
 
 
 def test_run_playbook_passes_configured_timeout(monkeypatch):
