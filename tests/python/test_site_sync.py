@@ -397,6 +397,42 @@ def test_manifest_removal_of_hand_edited_file_is_refused_without_force(tmp_path:
     assert not target.exists()
 
 
+# --- Portable deploy paths -------------------------------------------------
+
+
+def test_render_paths_use_deploy_names_from_worktrees(tmp_path: Path) -> None:
+    site = _init_site(tmp_path)
+    site_worktree = tmp_path / "site-task-checkout"
+    git = ["git", "-C", str(site)]
+    subprocess.run([*git, "init", "--quiet"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    tree = subprocess.check_output([*git, "write-tree"], text=True).strip()
+    commit = subprocess.check_output(
+        [*git, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", tree, "-m", "Site fixture"],
+        text=True,
+    ).strip()
+    subprocess.run([*git, "worktree", "add", "--quiet", "--detach", str(site_worktree), commit], check=True)
+
+    product = tmp_path / "product-task-checkout"
+    group_vars = Path("ansible/inventory/group_vars")
+    shutil.copytree(ROOT / group_vars, product / group_vars)
+
+    plan = ss.build_plan(
+        dir_path=str(site_worktree),
+        product_root=product,
+        product_version=FIXED_VERSION,
+        product_commit=FIXED_COMMIT,
+        env={"HOME": str(tmp_path), "OPS_ROOT": str(tmp_path)},
+    )
+    rendered = {item.relative_path: item.content.decode("utf-8") for item in plan.files if item.content is not None}
+    actions = rendered[ss.OLIVETIN_FRAGMENT_RELATIVE]
+    cd_lines = [line.strip() for line in actions.splitlines() if line.strip().startswith("cd ")]
+    assert cd_lines
+    assert set(cd_lines) == {"cd ${OPS_ROOT:-/Users/djbclark/ops}/stayturgid"}
+    provider = rendered["generated/stayturgid/fragments/grafana/dashboards/provider.yaml"]
+    assert "${OPS_ROOT:-/Users/djbclark/ops}/site-example/generated/stayturgid/" in provider
+
+
 # --- Inventory-controlled values are escaped, not spliced raw -------------
 
 

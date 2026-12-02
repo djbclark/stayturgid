@@ -542,10 +542,25 @@ def _ports_by_service(ports_doc: dict[str, Any]) -> dict[str, int]:
     return result
 
 
+def _site_deploy_name(site_dir: Path) -> str:
+    """Use the primary checkout's name when rendering from a linked site worktree."""
+    if not (site_dir / ".git").is_file():
+        return site_dir.name
+    try:
+        worktrees = subprocess.check_output(
+            ["git", "-C", str(site_dir), "worktree", "list", "--porcelain", "-z"], stderr=subprocess.PIPE
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SiteSyncError(f"cannot determine primary site checkout for {site_dir}: {exc}") from exc
+    primary = worktrees.split(b"\0\0", 1)[0].split(b"\0")
+    if b"bare" in primary:
+        return site_dir.name
+    return Path(os.fsdecode(primary[0].removeprefix(b"worktree "))).name
+
+
 def _site_render_context(
     *,
-    site_dir: Path,
-    product_root: Path,
+    site_deploy_name: str,
     product_version: str,
     product_commit: str,
     source_template: str,
@@ -557,11 +572,12 @@ def _site_render_context(
     (sorted host list). Fragments that reference an unregistered port fail via
     StrictUndefined (exit 1).
     """
+    deploy_root = "${OPS_ROOT:-/Users/djbclark/ops}"
     context: dict[str, Any] = {
         "product": PRODUCT,
-        "product_root": f"${{OPS_ROOT:-/Users/djbclark/ops}}/{product_root.name}",
-        "stayturgid_root": f"${{OPS_ROOT:-/Users/djbclark/ops}}/{product_root.name}",
-        "site_dir": f"${{OPS_ROOT:-/Users/djbclark/ops}}/{site_dir.name}",
+        "product_root": f"{deploy_root}/{PRODUCT}",
+        "stayturgid_root": f"{deploy_root}/{PRODUCT}",
+        "site_dir": f"{deploy_root}/{site_deploy_name}",
         "product_version": product_version,
         "product_commit": product_commit,
         "source_template": source_template,
@@ -619,7 +635,7 @@ def _site_render_context(
     inv_path = site_map.path("inventory")
     group_vars = inv_path.parent / "group_vars" / "all.yml"
     if not group_vars.is_file():
-        group_vars = site_dir / "inventory" / "group_vars" / "all.yml"
+        group_vars = site_map.site_dir / "inventory" / "group_vars" / "all.yml"
     if group_vars.is_file():
         try:
             gv = yaml.safe_load(group_vars.read_text(encoding="utf-8")) or {}
@@ -687,6 +703,7 @@ def build_plan(
         site_map = load_site_map(site_dir=destination, product_root=product)
     except SiteMapError as exc:
         raise SiteSyncError(str(exc)) from exc
+    site_deploy_name = _site_deploy_name(destination)
     manifest = load_manifest(manifest_path)
     version = product_version if product_version is not None else load_product_version(product)
     commit = product_commit if product_commit is not None else load_product_commit(product)
@@ -714,8 +731,7 @@ def build_plan(
         _assert_projection_closed_set(entry.path, template_path)
         source_template = f"control/site_contract/sync_templates/{entry.template}"
         context = _site_render_context(
-            site_dir=destination,
-            product_root=product,
+            site_deploy_name=site_deploy_name,
             product_version=version,
             product_commit=commit,
             source_template=source_template,
