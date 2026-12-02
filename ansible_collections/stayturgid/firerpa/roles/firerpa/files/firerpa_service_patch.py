@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Patch FIRERPA's UIAutomation driver to preserve accessibility services.
 
-FIRERPA bundles an ``Instrumentation`` subclass (obfuscated to ``Ld/r;``) that
+FIRERPA bundles an ``Instrumentation`` subclass that
 overrides both ``getUiAutomation()`` and ``getUiAutomation(int)``.  The no-argument
 override constructs a ``UiAutomation`` by reflection and then calls its hidden
 ``connect()`` with no arguments, which is equivalent to ``connect(0)``: Android
@@ -13,7 +13,7 @@ On each vetted release this patch rewrites the no-argument override's prologue
 so it simply delegates::
 
     const/4             v0, 1              # FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES
-    invoke-virtual      {v5, v0}, Ld/r;->getUiAutomation(I)Landroid/app/UiAutomation;
+    invoke-virtual      {v5, v0}, getUiAutomation(I)Landroid/app/UiAutomation;
     move-result-object  v0
     return-object       v0
 
@@ -24,9 +24,10 @@ unreachable and no branch target, ``try`` range or offset shifts.  The method ha
 change and the DEX keeps its original length.  Rebuilding the driver moves two
 indexes inside those bytes: the cache field in the original prologue, and the
 method index of ``getUiAutomation(I)`` in the replacement.  v10.9 uses
-method@0x0cf4; v10.12 uses method@0x0d00.  Both still name
-``Ld/r;->getUiAutomation(I)``, and the original prologue still reads
-``Ld/r;->b:Landroid/app/UiAutomation``.
+method@0x0cf4; v10.12 uses method@0x0d00.  v10.14 moves the class
+from ``Ld/r;`` to ``Lcom/android/driver/r;`` and uses method@0x0916.
+In all three versions, the original prologue reads the same cache field
+``b:Landroid/app/UiAutomation;``.
 
 Patching this single override is deliberate: it is the chokepoint every
 no-argument call passes through.  It also agrees with upstream's own intent —
@@ -96,6 +97,17 @@ SUPPORTED_DRIVERS: dict[str, DriverPatch] = {
         original_prologue=bytes.fromhex("12005451a005380103001101"),
         patched_prologue=bytes.fromhex("12106e20000d05000c001100"),
     ),
+    # The v10.14 class is Lcom/android/driver/r;. Its cache field is field@0379
+    # and the flag-aware overload is method@0916. The six replaced code units
+    # still end on an instruction boundary with no later branches into them.
+    "10.14": DriverPatch(
+        original_dex_sha256="3004e98f1d216c91f5ee5afaf9b4d8d17943fa586a9313ddea127ce2683a341f",
+        patched_dex_sha256="3b8a6ab7462ee243047234cfd3ced6cc3af9e6ef1361b3879e19874e0cd1b1d1",
+        signed_archive_sha256="494fa54a40556e241b3d7e9e63e4c641aece3b8f9ccde8c685226fae3b5a33e7",
+        patched_archive_sha256="f71320c282a15982f89e1307316ffc62c594ae65278aa4c8f663b4692a3d1ea2",
+        original_prologue=bytes.fromhex("120054517903380103001101"),
+        patched_prologue=bytes.fromhex("12106e20160905000c001100"),
+    ),
 }
 
 # The embedded runtime's Python minor is upstream's choice (v10.0 shipped 3.9,
@@ -120,7 +132,7 @@ def _add_entry_instructions(version: str, driver: bytes) -> str:
         pass
     return (
         f"To deploy FIRERPA {version}, first check that the getUiAutomation() patch still applies to "
-        f"its driver: find the no-argument Ld/r;->getUiAutomation() override's prologue in classes.dex "
+        f"its driver: find the no-argument getUiAutomation() override's prologue in classes.dex "
         f"(SHA-256 {dex_sha256}) and the method index of the flag-aware getUiAutomation(I), and "
         f"confirm the patched driver keeps accessibility services running on a device. Then add "
         f"SUPPORTED_DRIVERS[{version!r}] to {Path(__file__).name} with those prologues, "

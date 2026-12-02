@@ -3,7 +3,7 @@
 Deploy [FIRERPA/lamda](https://github.com/firerpa/lamda) as an optional
 on-device failsafe daemon on stayturgid-managed Android devices. The role
 tracks upstream's latest release and installs it once `SUPPORTED_DRIVERS` has
-an entry. v10.12 is the current vetted release; v10.9 remains vetted.
+an entry. The vetted releases are v10.14, v10.12, and v10.9.
 
 ## What it does
 
@@ -63,9 +63,9 @@ firerpa_webui_enabled: false
   upstream's own `Configurator.uiAutomationFlags = 1`. It starts with the signed
   original archive so FIRERPA's integrity check still passes, then swaps the patched
   archive and restarts only the UI helpers. Signed and patched `aab.zip` SHA-256
-  values live in `SUPPORTED_DRIVERS` (`firerpa_service_patch.py`). v10.12 keeps the
-  same instruction shape as v10.9; only the cache-field index and the
-  `getUiAutomation(I)` method index moved.
+  values live in `SUPPORTED_DRIVERS` (`firerpa_service_patch.py`). v10.14 moves the
+  instrumentation class to `Lcom/android/driver/r;` and keeps the same
+  instruction shape as v10.12 and v10.9.
 - **SSH auth:** Inbound SSH works as user `shell` on port 65000. The private
   custom service certificate supplies both TLS and SSH trust; the role requires
   it and all Mac gRPC clients fail closed when it is missing.

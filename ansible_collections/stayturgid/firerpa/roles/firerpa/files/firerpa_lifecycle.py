@@ -42,6 +42,10 @@ SUPPORTED_DRIVERS: dict[str, tuple[str, str]] = {
         "e8c62a004bb4f383e297073b4feef83bb02ccdf9f6733a440c15b2d9842d96d7",
         "ac0dcbf8d7528aae7770e8d8387152991d5a4690c45b37f9f8ab24a1a9139e2e",
     ),
+    "10.14": (
+        "494fa54a40556e241b3d7e9e63e4c641aece3b8f9ccde8c685226fae3b5a33e7",
+        "f71320c282a15982f89e1307316ffc62c594ae65278aa4c8f663b4692a3d1ea2",
+    ),
 }
 DRIVER_ARCHIVE_FRAGMENT = "/site-packages/lamda/aab.zip"
 # What a running helper's /proc/PID/maps shows for the archive it loaded.  Older Android

@@ -227,11 +227,12 @@ def test_main_fails_closed_on_an_unknown_version_without_writing_output(tmp_path
 
 # --- the vetted entries ------------------------------------------------------
 
-# method index of Ld/r;->getUiAutomation(I) in that release's classes.dex.
+# Method index of the instrumentation class's getUiAutomation(I) in each classes.dex.
 # A new SUPPORTED_DRIVERS entry has to name its index here or this test fails.
 FLAG_AWARE_METHOD = {
     "10.9": 0x0CF4,
     "10.12": 0x0D00,
+    "10.14": 0x0916,
 }
 
 
@@ -264,7 +265,7 @@ def test_real_patched_prologue_delegates_to_the_flag_aware_overload(version):
     # invoke-virtual {v5, v0}, method@index  (format 35c)
     assert p[2] == 0x6E
     assert p[3] >> 4 == 2  # two argument registers
-    assert struct.unpack_from("<H", p, 4)[0] == FLAG_AWARE_METHOD[version]  # Ld/r;->getUiAutomation(I)
+    assert struct.unpack_from("<H", p, 4)[0] == FLAG_AWARE_METHOD[version]  # flag-aware overload
     assert p[6] & 0x0F == 5  # first register is v5 == this
     assert p[6] >> 4 == 0  # second register is v0, the flag
 
