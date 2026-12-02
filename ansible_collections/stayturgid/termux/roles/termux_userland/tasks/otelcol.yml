@@ -140,9 +140,13 @@
         - absent
         - directory
 
-    # unarchive copies the archive to the device's remote tmp, unpacks it there
-    # with the device's tar and deletes the transfer copy.
+    # SFTP stalled after reading the full archive on p7a (#357). Transfer over
+    # an SSH command channel and bound the whole action, including extraction,
+    # so the always block can clean up if the action times out.
     - name: Unpack the cached otelcol-contrib archive on the device
+      timeout: 300
+      vars:
+        ansible_ssh_transfer_method: piped
       ansible.builtin.unarchive:
         src: "{{ _otelcol_cached_archive }}"
         dest: "{{ stayturgid_otelcol_unpack_dir }}"
@@ -161,6 +165,7 @@
       changed_when: true
   always:
     - name: Remove the otelcol-contrib unpack directory
+      timeout: 60
       ansible.builtin.file:
         path: "{{ stayturgid_otelcol_unpack_dir }}"
         state: absent

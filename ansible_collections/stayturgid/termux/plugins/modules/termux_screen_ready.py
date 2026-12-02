@@ -10,7 +10,8 @@ DOCUMENTATION = r"""
 module: termux_screen_ready
 short_description: Wait for an awake, unlocked screen before Termux's first adb connect
 description:
-  - The first C(adb connect localhost:5555) from a Termux whose adb key is not yet
+  - >-
+    The first C(adb connect localhost:5555) from a Termux whose adb key is not yet
     authorised raises the "Allow USB debugging?" dialog, and Samsung drops that
     dialog silently on the lock screen (C(startConfirmation: isLockScreenMode)),
     so nobody ever sees it. This module checks C(dumpsys window) isKeyguardShowing
@@ -21,7 +22,7 @@ description:
     already in adbd's key store (no dialog can be raised then).
   - An unreadable state (adb failure, no dumpsys line) proceeds; the next adb call
     reports the real fault.
-  - Runs on the control node; use with C(delegate_to: localhost).
+  - "Runs on the control node; use with C(delegate_to: localhost)."
 options:
   device:
     description: ADB device serial or C(host:5555) target. Empty skips the check.

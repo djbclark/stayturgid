@@ -12,8 +12,15 @@
 from __future__ import annotations
 
 import configparser
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -96,18 +103,97 @@ def test_otelcol_installs_from_archive_only_on_version_mismatch():
     assert "_otelcol_needs_install" in "".join(block["when"])
     unpack = _by_name(block["block"], "Unpack the cached otelcol-contrib archive on the device")
     assert unpack["ansible.builtin.unarchive"]["src"] == "{{ _otelcol_cached_archive }}"
+    assert unpack["vars"]["ansible_ssh_transfer_method"] == "piped"
+    assert 0 < unpack["timeout"] <= 300
     # The 380 MB unpacked binary is no longer copied over SSH.
     copies = [t for t in _walk(tasks) if "ansible.builtin.copy" in t]
     assert not [t for t in copies if "cached_binary" in str(t["ansible.builtin.copy"].get("src", ""))]
     move = _by_name(block["block"], "Move the unpacked otelcol-contrib binary into place")
     assert move["notify"] == "restart otelcol"
-    cleanup = block["always"][0]["ansible.builtin.file"]
+    cleanup_task = block["always"][0]
+    assert 0 < cleanup_task["timeout"] <= 60
+    cleanup = cleanup_task["ansible.builtin.file"]
     assert cleanup["state"] == "absent"
     assert cleanup["path"] == "{{ stayturgid_otelcol_unpack_dir }}"
     # Scratch space is under the Termux home, never /sdcard.
     assert _defaults()["stayturgid_otelcol_unpack_dir"].startswith("{{ termux_home }}/")
     probe_idx = names.index("Probe installed otelcol-contrib version")
     assert probe_idx < names.index("Install otelcol-contrib from the cached archive")
+
+
+def test_otelcol_unpack_timeout_removes_scratch_directory(tmp_path):
+    ansible = shutil.which("ansible-playbook")
+    tar = shutil.which("gtar") or shutil.which("tar")
+    if not ansible or not tar:
+        pytest.skip("requires ansible-playbook and GNU tar")
+    version = subprocess.check_output([tar, "--version"], text=True, timeout=5)
+    if "GNU tar" not in version:
+        pytest.skip("unarchive requires GNU tar")
+
+    block = _by_name(_tasks("otelcol.yml"), "Install otelcol-contrib from the cached archive")
+    unpack = _by_name(block["block"], "Unpack the cached otelcol-contrib archive on the device")
+    unpack["timeout"] = 5
+    unpack_dir = tmp_path / "otelcol-unpack"
+    binary = tmp_path / "otelcol-contrib"
+    binary.write_text("original binary")
+    archive = tmp_path / "collector.tar.gz"
+    with tarfile.open(archive, "w:gz") as packed:
+        packed.add(binary, arcname="otelcol-contrib")
+
+    # Stall the real unarchive action during extraction and leave a partial file.
+    marker = tmp_path / "extraction-started"
+    fake_tar = tmp_path / "gtar"
+    fake_tar.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = --extract ]; then\n'
+        '    touch "$3/otelcol-contrib"\n'
+        f"    touch {shlex.quote(str(marker))}\n"
+        "    exec sleep 8\n"
+        "fi\n"
+        f'exec {shlex.quote(tar)} "$@"\n'
+    )
+    fake_tar.chmod(0o755)
+    playbook = tmp_path / "play.yml"
+    playbook.write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "hosts": "localhost",
+                    "connection": "local",
+                    "gather_facts": False,
+                    "environment": {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+                    "vars": {
+                        "ansible_python_interpreter": sys.executable,
+                        "stayturgid_otelcol_enabled": True,
+                        "_otelcol_needs_install": True,
+                        "_otelcol_cached_archive": str(archive),
+                        "stayturgid_otelcol_unpack_dir": str(unpack_dir),
+                        "stayturgid_otelcol_binary": str(binary),
+                    },
+                    "tasks": [block],
+                }
+            ]
+        )
+    )
+    result = subprocess.run(
+        [ansible, "-i", "localhost,", str(playbook)],
+        env={
+            **os.environ,
+            "ANSIBLE_HOME": str(tmp_path / "ansible-home"),
+            "LC_ALL": "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
+        },
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    output = result.stdout + result.stderr
+    assert marker.exists(), output
+    assert result.returncode != 0, output
+    assert "timed out after 5" in output.lower() or "exceeded the timeout" in output.lower(), output
+    assert not unpack_dir.exists(), output
+    assert binary.read_text() == "original binary"
 
 
 def test_boot_loop_handler_skips_when_start_adb_is_not_deployed_yet():
