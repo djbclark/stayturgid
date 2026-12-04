@@ -101,7 +101,7 @@ its Gradle build locally; details in
 branch's `docs/ci-github.md`.
 
 **Driving a device from an agent:** use the `firerpa` MCP server first.
-It is the remote bridge on `100.113.53.87:8000`; never run the local stdio bridge,
+It is the remote bridge on `100.97.8.124:8000`; never run the local stdio bridge,
 which is too heavy. If it is down or unreachable, fall back to the `maestro` MCP
 server (Maestro 2.11.0, `~/.maestro/bin/maestro mcp`, about 220 MB per session).
 
